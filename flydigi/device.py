@@ -1,4 +1,4 @@
-"""hidraw transport for Flydigi controllers.
+"""Device discovery and commands for Flydigi controllers.
 
 The controller exposes several HID interfaces.  Configuration traffic goes
 to the vendor-defined one whose report descriptor declares usage page
@@ -10,15 +10,15 @@ Windows, matching usage page 0xFFA0 with (pid >> 12) == 2 and
 
 from __future__ import annotations
 
-import errno
 import glob
 import os
-import select
+import sys
 import time
 from dataclasses import dataclass, field
 
 from . import protocol
 from .protocol import Ack, PACKET_SIZE
+from .transport import open_transport
 
 FLYDIGI_VID = 0x37D7
 
@@ -71,6 +71,13 @@ class HidInterface:
 
 
 def enumerate_interfaces() -> list[HidInterface]:
+    if sys.platform == "win32":
+        from .transport_windows import enumerate_hid
+        try:
+            return [HidInterface(path=p, vid=v, pid=d, usage_page=u, name=n)
+                    for p, v, d, u, n in enumerate_hid()]
+        except OSError as exc:
+            raise DeviceError(f"Cannot list HID devices: {exc}") from exc
     found = []
     for node in sorted(glob.glob("/sys/class/hidraw/hidraw*")):
         dev = os.path.join(node, "device")
@@ -141,15 +148,22 @@ class Controller:
             iface = candidates[0]
         self.iface = iface
         self.endpoint = endpoint
-        self._fd: int | None = None
+        self._io = None
         self.trace = False
 
     # -- lifecycle ---------------------------------------------------------
 
     def open(self) -> "Controller":
+        if self._io is not None:         # `with ctl.open()` lands here twice
+            return self
         try:
-            self._fd = os.open(self.iface.path, os.O_RDWR | os.O_NONBLOCK)
+            self._io = open_transport(self.iface.path)
         except PermissionError as exc:
+            if sys.platform == "win32":
+                raise DeviceError(
+                    "Windows refused access to the controller. Close Space "
+                    "Station and Steam completely, then try again."
+                ) from exc
             raise DeviceError(
                 f"No permission to open {self.iface.path}. "
                 "Either your session lost its uaccess ACL, or a udev rule is needed."
@@ -159,9 +173,9 @@ class Controller:
         return self
 
     def close(self) -> None:
-        if self._fd is not None:
-            os.close(self._fd)
-            self._fd = None
+        if self._io is not None:
+            self._io.close()
+            self._io = None
 
     def __enter__(self):
         return self.open()
@@ -178,41 +192,29 @@ class Controller:
             remaining = deadline - time.time()
             if remaining <= 0:
                 return
-            r, _, _ = select.select([self._fd], [], [], remaining)
-            if not r:
-                return
             try:
-                os.read(self._fd, 64)
+                if self._io.read(remaining) is None:
+                    return
             except OSError:
                 return
 
     def _write(self, frame: bytes) -> None:
-        out = protocol.for_linux_write(frame)
+        out = protocol.with_report_id(frame)
         if self.trace:
             print(f"  -> {out.hex(' ')}")
         try:
-            os.write(self._fd, out)
+            self._io.write(out)
         except OSError as exc:
             raise DeviceError(f"Write failed: {exc}") from exc
 
     def _read(self, timeout: float) -> bytes | None:
-        deadline = time.time() + timeout
-        while True:
-            remaining = deadline - time.time()
-            if remaining <= 0:
-                return None
-            r, _, _ = select.select([self._fd], [], [], remaining)
-            if not r:
-                return None
-            try:
-                data = os.read(self._fd, 64)
-            except OSError as exc:
-                if exc.errno in (errno.EAGAIN, errno.EWOULDBLOCK):
-                    continue
-                raise DeviceError(f"Read failed: {exc}") from exc
-            if self.trace:
-                print(f"  <- {data.hex(' ')}")
-            return data
+        try:
+            data = self._io.read(timeout)
+        except OSError as exc:
+            raise DeviceError(f"Read failed: {exc}") from exc
+        if data is not None and self.trace:
+            print(f"  <- {data.hex(' ')}")
+        return data
 
     # -- command layer -----------------------------------------------------
 
@@ -228,7 +230,7 @@ class Controller:
         (a few commands answer under a different id).  Unrelated reports that
         arrive meanwhile are skipped rather than mistaken for the answer.
         """
-        if self._fd is None:
+        if self._io is None:
             raise DeviceError("Controller is not open")
         frame = protocol.build(cmd_id, payload, endpoint=self.endpoint, size=size)
         want = cmd_id if ack_id is None else ack_id
@@ -259,7 +261,7 @@ class Controller:
         builds irregularly, where matching it byte-for-byte matters more
         than being internally consistent.
         """
-        if self._fd is None:
+        if self._io is None:
             raise DeviceError("Controller is not open")
         for _ in range(max(1, retries)):
             self._drain()

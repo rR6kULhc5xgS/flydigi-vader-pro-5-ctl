@@ -38,6 +38,7 @@ from dataclasses import dataclass, field
 from . import commands as C
 from . import mapping as M
 from .device import Controller, DeviceError
+from .transport import open_transport
 
 MARKER = 0xEF
 
@@ -248,7 +249,7 @@ class InputMonitor:
                  read_output: bool = True):
         self.ctl = ctl
         self.path = path or ctl.iface.path
-        self._fd: int | None = None
+        self._io = None
         self._was_enabled = False
         self.evdev = EvdevReader() if read_output else None
 
@@ -260,7 +261,12 @@ class InputMonitor:
                 raise DeviceError("controller would not enable the raw input "
                                   "stream (0x11)")
             time.sleep(0.2)
-        self._fd = os.open(self.path, os.O_RDONLY | os.O_NONBLOCK)
+        try:
+            self._io = open_transport(self.path)
+        except OSError as exc:
+            if not self._was_enabled:
+                C.set_data_report(self.ctl, raw_data=False)
+            raise DeviceError(f"cannot read live input: {exc}") from exc
         if self.evdev is not None:
             self.evdev.open()
         return self
@@ -268,9 +274,9 @@ class InputMonitor:
     def __exit__(self, *exc):
         if self.evdev is not None:
             self.evdev.close()
-        if self._fd is not None:
-            os.close(self._fd)
-            self._fd = None
+        if self._io is not None:
+            self._io.close()
+            self._io = None
         try:
             if not self._was_enabled:
                 C.set_data_report(self.ctl, raw_data=False)
@@ -280,7 +286,7 @@ class InputMonitor:
 
     def read(self, timeout: float = 0.25) -> InputState | None:
         """Return the most recent state, or None if nothing arrived."""
-        if self._fd is None:
+        if self._io is None:
             raise DeviceError("monitor is not open")
         latest = None
         deadline = time.time() + timeout
@@ -288,12 +294,11 @@ class InputMonitor:
             remaining = deadline - time.time()
             if remaining <= 0:
                 break
-            r, _, _ = select.select([self._fd], [], [], remaining)
-            if not r:
-                break
             try:
-                data = os.read(self._fd, 64)
+                data = self._io.read(remaining)
             except OSError:
+                break
+            if data is None:
                 break
             state = parse_report(data)
             if state is not None:

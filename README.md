@@ -6,13 +6,14 @@ This strictly handles button mappings (not keyboard mappings though) and enablin
 
 # flydigi-ctl
 
-Linux control software for the Flydigi Vader 5 Pro, reverse-engineered from
-the Windows "Flydigi Space Station" application.
+Control software for the Flydigi Vader 5 Pro on Linux, with a command line
+tool that also runs on Windows. Reverse-engineered from the Windows "Flydigi
+Space Station" application.
 
 Flydigi ship no Linux software. This talks to the controller directly over
-`hidraw` using the same protocol the Windows app uses, so button mappings,
-onboard profiles, the Nintendo Switch mode binding and the power settings can
-all be managed from Linux.
+`hidraw` (or the Windows HID API) using the same protocol the vendor's app
+uses, so button mappings, onboard profiles, the Nintendo Switch mode binding
+and the power settings can all be managed without it.
 
 This is an independent, unofficial project — see `NOTICE.md`. If you are
 picking the code up to extend it, start with `CLAUDE.md`, which covers the
@@ -27,7 +28,8 @@ architecture and the protocol quirks that are easy to get wrong.
 
 ## Requirements
 
-Nothing to install — everything is already present on a normal Arch system:
+On Linux there is nothing to install — everything is already present on a
+normal Arch system (for Windows, see below):
 
 * Python 3.11+
 * PyQt5 (for the GUI only)
@@ -41,6 +43,20 @@ error, add a rule such as:
 # /etc/udev/rules.d/70-flydigi.rules
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="37d7", MODE="0660", TAG+="uaccess"
 ```
+
+## Windows
+
+The command line tool also runs on Windows 10/11 with Python 3.11+ from
+python.org and nothing else. `flydigi-cli.cmd` finds Python through the `py`
+launcher or, failing that, `python`. In PowerShell, from this folder:
+
+```powershell
+.\flydigi-cli.cmd info
+.\flydigi-cli.cmd third-party on
+```
+
+Close Space Station and Steam first. `monitor` shows physical presses only;
+the "emits" column needs Linux evdev. The GUI has not been tried on Windows.
 
 ## Quick start
 
@@ -237,7 +253,9 @@ versions. It does not send the controller's UID.
 ```
 flydigi/
   protocol.py   frame building, checksums, ACK parsing
-  device.py     hidraw transport, device discovery
+  device.py     device discovery, sending commands
+  transport.py  hidraw I/O, and choosing the backend
+  transport_windows.py  the Windows HID backend (ctypes)
   commands.py   device info, settings, profiles, blob transfer
   mapping.py    the 840-byte mapping blob
   macros.py     the macro blob, and recording from live input
@@ -248,6 +266,8 @@ flydigi/
   enums.py      values lifted from the vendor SDK
   gui/          PyQt5 interface
     controller_view.py  the clickable/live controller picture
+tests/
+  test_transports.py  both backends against a simulated controller
 ```
 
 Protocol documentation lives in `docs/`, and the `.proto` schemas recovered

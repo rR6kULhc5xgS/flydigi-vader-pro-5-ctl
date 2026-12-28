@@ -1,4 +1,4 @@
-"""Linux control software for Flydigi controllers."""
+"""Control software for Flydigi controllers."""
 
 __version__ = "0.1.0"
 

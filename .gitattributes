@@ -1,0 +1,2 @@
+# cmd.exe needs CRLF, whatever the platform or core.autocrlf says.
+*.cmd text eol=crlf
