@@ -509,6 +509,11 @@ def cmd_backup(args) -> int:
             except DeviceError:
                 pass
             meta["profiles"].append(entry)
+        # The LED reads above select each profile in turn, so put it back.
+        if (C.read_profile_versions(ctl).active != pv.active
+                and not C.activate_profile(ctl, pv.active)):
+            print(f"warning: could not switch back to profile {pv.active + 1}",
+                  file=sys.stderr)
     with open(os.path.join(outdir, "backup.json"), "w", encoding="utf-8") as fh:
         json.dump(meta, fh, indent=2, ensure_ascii=False)
     print(f"Backed up {len(meta['profiles'])} profiles to {outdir}")

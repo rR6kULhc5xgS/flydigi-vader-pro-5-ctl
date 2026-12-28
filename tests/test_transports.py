@@ -3,7 +3,7 @@
 The Windows run replaces the DLL calls, so it checks buffer sizes, report id
 handling, overlapped I/O bookkeeping and struct layout -- not Windows itself.
 """
-import contextlib, ctypes, io, os, socket, sys, threading, unittest
+import contextlib, ctypes, io, os, socket, sys, tempfile, threading, unittest
 from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from flydigi import cli, device, transport, transport_windows as W
@@ -11,7 +11,7 @@ from flydigi import cli, device, transport, transport_windows as W
 
 class Sim:
     """Answers on-wire reports (no report id) like the controller."""
-    def __init__(self): self.third = 0; self.ignore = False
+    def __init__(self): self.third = 0; self.ignore = False; self.active = 1
 
     def handle(self, wire):
         assert wire[:2] == b"\x5a\xa5", wire
@@ -23,6 +23,8 @@ class Sim:
             if wire[8] != 0xFF: self.third = wire[8]
         elif cmd == 0x10: body[5] = 1; body[9] = self.third
         elif cmd == 0x01: body[5] = 130; body[15:17] = b"\x71\x54"
+        elif cmd == 0xA1: body[5] = self.active
+        elif cmd in (0xA2, 0xA3, 0xA7, 0xAC): self.active = body[5] = wire[4]  # reads select too
         body[31] = sum(body[2:31]) & 0xFF
         noise = bytes.fromhex("5aa5ef") + bytes(29)     # live input report
         return [noise, bytes(body)]
@@ -119,6 +121,13 @@ class Windows(unittest.TestCase):
         self.assertEqual(self.go(f, "third-party", "off")[0], 0)
         self.assertEqual(f.sim.third, 0)
         self.assertEqual(self.go(f, "status")[0], 0)
+
+    def test_backup_keeps_active_profile(self):
+        f = FakeWin(Sim())
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(self.go(f, "backup", d)[0], 0)
+            self.assertIn("profile3.led.bin", os.listdir(d))
+        self.assertEqual(f.sim.active, 1)
 
     def test_failures(self):
         code, text = self.go(FakeWin(Sim(), deny=True), "info")
