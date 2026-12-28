@@ -56,12 +56,16 @@ def cmd_list(args) -> int:
     if not flydigi:
         print("No Flydigi HID interfaces present.")
         return 1
-    print(f"{'device':<14} {'vid:pid':<12} {'usage':<8} role")
+    if sys.platform != "win32":
+        print(f"{'device':<14} {'vid:pid':<12} {'usage':<8} role")
     for i in flydigi:
         role = ("control" if i.is_control else
                 "wired marker" if i.usage_page == 0xFFEF else
                 "dongle marker" if i.usage_page == 0xFFEE else "gamepad input")
         up = f"{i.usage_page:#06x}" if i.usage_page is not None else "-"
+        if sys.platform == "win32":      # paths are far too long for a column
+            print(f"{i.vid:04X}:{i.pid:04X}   {up:<8} {role}\n    {i.path}")
+            continue
         print(f"{i.path:<14} {i.vid:04X}:{i.pid:04X}   {up:<8} {role}")
     return 0
 
@@ -397,7 +401,8 @@ def cmd_monitor(args) -> int:
                     if st is None:
                         continue
                     line = ("  ".join(st.pressed_names()) or "-")
-                    out = "  ".join(st.output_names()) or "-"
+                    out = ("  ".join(st.output_names()) or "-"
+                           if st.output_available else "n/a")
                     line = (f"L({st.left_x:+.2f},{st.left_y:+.2f}) "
                             f"R({st.right_x:+.2f},{st.right_y:+.2f}) "
                             f"LT{st.left_trigger:.2f} RT{st.right_trigger:.2f}  "
@@ -504,7 +509,12 @@ def cmd_backup(args) -> int:
             except DeviceError:
                 pass
             meta["profiles"].append(entry)
-    with open(os.path.join(outdir, "backup.json"), "w") as fh:
+        # The LED reads above select each profile in turn, so put it back.
+        if (C.read_profile_versions(ctl).active != pv.active
+                and not C.activate_profile(ctl, pv.active)):
+            print(f"warning: could not switch back to profile {pv.active + 1}",
+                  file=sys.stderr)
+    with open(os.path.join(outdir, "backup.json"), "w", encoding="utf-8") as fh:
         json.dump(meta, fh, indent=2, ensure_ascii=False)
     print(f"Backed up {len(meta['profiles'])} profiles to {outdir}")
     print(f"Restore with:  {os.path.basename(sys.argv[0])} restore {outdir}")
@@ -516,7 +526,7 @@ def cmd_restore(args) -> int:
     meta_path = os.path.join(path, "backup.json")
     if not os.path.exists(meta_path):
         raise SystemExit(f"error: {meta_path} not found")
-    with open(meta_path) as fh:
+    with open(meta_path, encoding="utf-8") as fh:
         meta = json.load(fh)
     only = None if args.profile is None else args.profile - 1
     with _open(args) as ctl:
@@ -550,7 +560,7 @@ def cmd_verify(args) -> int:
     meta_path = os.path.join(path, "backup.json")
     if not os.path.exists(meta_path):
         raise SystemExit(f"error: {meta_path} not found")
-    with open(meta_path) as fh:
+    with open(meta_path, encoding="utf-8") as fh:
         meta = json.load(fh)
     with _open(args) as ctl:
         blobs = C.read_all_profiles(ctl)
@@ -600,7 +610,7 @@ def cmd_buttons(args) -> int:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="flydigi-cli",
-        description="Manage Flydigi controllers on Linux.")
+        description="Manage Flydigi controllers on Linux and Windows.")
     p.add_argument("--trace", action="store_true",
                    help="print every HID frame sent and received")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -709,6 +719,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv=None) -> int:
+    if sys.platform == "win32":
+        # Profile names can be Chinese; the default code page may not be.
+        for stream in (sys.stdout, sys.stderr):
+            if hasattr(stream, "reconfigure"):
+                stream.reconfigure(encoding="utf-8", errors="replace")
+        os.system("")     # turns on ANSI escapes in the old console host
     args = build_parser().parse_args(argv)
     try:
         return args.func(args)

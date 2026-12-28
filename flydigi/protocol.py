@@ -14,10 +14,10 @@ Frame layout, as reconstructed from Flydigi.ControllerSdk.dll:
 The checksum is ByteExtension.Crc(arr, 3, 3 + arr[4]) -- a plain
 sum of bytes over a half-open range, truncated to 8 bits.
 
-On Linux the kernel consumes byte 0 as the report number and strips it
-before the report reaches the wire, so byte 0 must be 0x00 rather than
-the endpoint value the Windows build puts there.  Everything from byte 1
-on is identical to what the Windows app transmits.
+On Linux and Windows the HID driver consumes byte 0 as the report number
+and strips it before the report reaches the wire, so byte 0 must be 0x00
+rather than the endpoint value the vendor's app puts there.  Everything
+from byte 1 on is identical to what the vendor's app transmits.
 """
 
 from __future__ import annotations
@@ -43,7 +43,7 @@ def checksum(buf, start: int, end: int) -> int:
 def build(cmd_id: int, payload: bytes = b"", *,
           endpoint: int = Endpoint.NEW_XINPUT,
           size: int = PACKET_SIZE) -> bytes:
-    """Assemble a command frame exactly as the Windows SDK does."""
+    """Assemble a command frame exactly as the vendor SDK does."""
     if len(payload) + 6 > size:
         raise ValueError(f"payload of {len(payload)} bytes overflows a {size}-byte frame")
     buf = bytearray(size)
@@ -57,8 +57,8 @@ def build(cmd_id: int, payload: bytes = b"", *,
     return bytes(buf)
 
 
-def for_linux_write(frame: bytes) -> bytes:
-    """Swap the endpoint byte for the report number the kernel expects."""
+def with_report_id(frame: bytes) -> bytes:
+    """Put report id 0 in byte 0: the device declares no report ids."""
     return b"\x00" + frame[1:]
 
 

@@ -1,8 +1,9 @@
 # Working on flydigi-ctl
 
-Linux control software for the Flydigi Vader 5 Pro, reverse-engineered from
-the Windows "Flydigi Space Station" app. This file is the orientation for
-anyone (human or Claude) picking the project up later.
+Control software for the Flydigi Vader 5 Pro, reverse-engineered from the
+Windows "Flydigi Space Station" app. Linux is the main platform; the CLI also
+runs on Windows, the GUI has not been tried there. This file is the
+orientation for anyone (human or Claude) picking the project up later.
 
 Read `README.md` first for what the tool does. This file covers how it was
 built, what bit me, and what to be careful with.
@@ -41,7 +42,9 @@ Firmware *checking* is fine and implemented (`updates.py`); firmware
 ```
 flydigi/
   protocol.py       frame building, additive checksums, ACK parsing
-  device.py         hidraw transport, interface discovery
+  device.py         interface discovery, command/reply handling
+  transport.py      hidraw I/O, and open_transport() which picks the backend
+  transport_windows.py  Windows HID backend: ctypes only, no packages
   commands.py       device info, settings, profiles, blob transfer
   mapping.py        the 840-byte mapping blob and its key table
   macros.py         the macro blob, and recording from live input
@@ -52,6 +55,9 @@ flydigi/
   help_text.py      per-setting help, quoting the vendor's translations
   gui/              PyQt5 interface
     controller_view.py  the clickable / live controller picture
+tests/
+  test_transports.py  the CLI against a simulated controller, both backends
+flydigi-cli.cmd     Windows launcher: finds a real Python, runs flydigi-cli
 docs/
   protocol-*.md     the byte-level protocol specs
   proto/*.proto     schemas recovered from the app's descriptors
@@ -71,7 +77,7 @@ discover it, never hard-code).
 Request frame, 32 bytes:
 
 ```
-[0]  report-ID slot          0x06 on Windows, MUST BE 0x00 on Linux
+[0]  report-ID slot          0x06 in the vendor's app, MUST BE 0x00 here
 [1]  0x5A
 [2]  0xA5
 [3]  command id
@@ -104,10 +110,14 @@ Full detail is in `docs/protocol-*.md`.
 
 Every one of these cost real time to find. They are not in the vendor docs.
 
-1. **Byte 0 must be `0x00` on Linux.** The Windows SDK writes the "endpoint"
-   (`0x06`) there, but that byte is the HID report-ID slot. This device
-   declares no report IDs, so the kernel requires 0. Send `0x06` and the
-   controller silently ignores you — no error, just no reply.
+1. **Byte 0 must be `0x00`.** The vendor SDK writes the "endpoint" (`0x06`)
+   there, but that byte is the HID report-ID slot. This device declares no
+   report IDs, so the Linux kernel requires 0. Send `0x06` and the controller
+   silently ignores you — no error, just no reply. The Windows backend sends
+   0 too. Windows also differs from hidraw in two ways, both hidden inside
+   `transport_windows.py`: a write must be exactly `OutputReportByteLength`
+   bytes, and every read has the report ID prepended, which is stripped so
+   offsets match everywhere else.
 
 2. **`0xA6` (save) commits to whichever profile is *active*, not the one you
    just uploaded.** Verified by activating profile 4 and watching only slot
@@ -218,6 +228,11 @@ There is a real controller involved, so lean on read-back:
 ./flydigi-cli verify backups/<timestamp>   # after
 ./flydigi-cli monitor                      # live physical + emitted input
 ```
+
+Without a controller, `python3 -m unittest tests/test_transports.py` (`py -3`
+on Windows) runs the CLI against a simulated one. The Windows backend's DLL
+calls are faked, so it runs anywhere; the hidraw half is skipped on Windows.
+Neither replaces a run on real hardware.
 
 For the GUI, render it offscreen and *look at it* rather than assuming:
 

@@ -81,7 +81,7 @@ def _post(url: str, payload: dict, timeout: float) -> dict:
         url, data=body, method="POST",
         headers={"Content-Type": "application/json",
                  "Accept": "application/json",
-                 "User-Agent": "flydigi-ctl (Linux)"})
+                 "User-Agent": "flydigi-ctl"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             text = resp.read().decode("utf-8", "replace")

@@ -109,7 +109,7 @@ class Schema:
 
     def load_file(self, path: str) -> None:
         stack: list = []
-        with open(path) as fh:
+        with open(path, encoding="utf-8") as fh:
             for line in fh:
                 line = line.split("//")[0].strip()
                 if not line:
